@@ -16,12 +16,14 @@ end
 local stepDuration = 0.175
 local orbInterval = 0.18
 local bulletInterval = 0.15
+local soulInterval = 0.16
 
 local moveEnabled = false
 local jumpEnabled = false
 local forwardEnabled = false
 local orbsEnabled = false
 local bulletEnabled = false
+local soulEnabled = false
 local fullBrightEnabled = false
 local nightModeEnabled = false
 
@@ -111,8 +113,8 @@ gui.Parent = pg
 
 local main = Instance.new("Frame")
 main.Name = "MainPanel"
-main.Size = UDim2.new(0, 286, 0, 266)
-main.Position = UDim2.new(0.5, -143, 0.5, -133)
+main.Size = UDim2.new(0, 290, 0, 292)
+main.Position = UDim2.new(0.5, -145, 0.5, -146)
 main.BackgroundColor3 = BG_DARK
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -271,17 +273,7 @@ end
 -- Main Tab Controls
 local moveBtn, jumpBtn = makeHalfRow(mainPage, 1)
 local orbsBtn, bulletBtn = makeHalfRow(mainPage, 2)
-
-local forwardBtn = Instance.new("TextButton")
-forwardBtn.Size = UDim2.new(1, 0, 0, 32)
-forwardBtn.LayoutOrder = 3
-forwardBtn.BackgroundColor3 = BTN_OFF
-forwardBtn.Text = "Forward: OFF (F3)"
-forwardBtn.TextColor3 = TEXT_MAIN
-forwardBtn.Font = Enum.Font.GothamSemibold
-forwardBtn.TextSize = 11
-forwardBtn.Parent = mainPage
-Instance.new("UICorner", forwardBtn).CornerRadius = UDim.new(0, 6)
+local forwardBtn, soulBtn = makeHalfRow(mainPage, 3)
 
 -- Live loop timing bar right on Main (auto-syncs with Settings)
 local mainTimingBar = Instance.new("Frame")
@@ -374,7 +366,7 @@ settingsNote.Size = UDim2.new(1, 0, 0, 34)
 settingsNote.LayoutOrder = 3
 settingsNote.BackgroundTransparency = 1
 settingsNote.TextWrapped = true
-settingsNote.Text = "F1 Move | F2 Jump | F3 Forward | F4 Orbs | F5 Bullet\nDel: Hide/Show UI"
+settingsNote.Text = "F1 Move | F2 Jump | F3 Forward | F4 Orbs | F5 Bullet | F6 Soul\nDel: Hide/Show UI"
 settingsNote.TextColor3 = TEXT_MUTED
 settingsNote.Font = Enum.Font.Gotham
 settingsNote.TextSize = 10
@@ -499,6 +491,18 @@ task.spawn(function()
 	end
 end)
 
+-- Soul Attack (B) loop on F6
+task.spawn(function()
+	while gui and gui.Parent do
+		if soulEnabled then
+			tapKey(Enum.KeyCode.B)
+			task.wait(soulInterval)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
 local function setMoveLoopState(state)
 	moveEnabled = state
 	moveBtn.Text = "Move: " .. (moveEnabled and "ON (F1)" or "OFF (F1)")
@@ -579,11 +583,18 @@ local function setBulletState(state)
 	styleToggle(bulletBtn, bulletEnabled)
 end
 
+local function setSoulState(state)
+	soulEnabled = state
+	soulBtn.Text = "Soul: " .. (soulEnabled and "ON (F6)" or "OFF (F6)")
+	styleToggle(soulBtn, soulEnabled)
+end
+
 setMoveLoopState(false)
 setJumpState(false)
 setForwardState(false)
 setOrbsState(false)
 setBulletState(false)
+setSoulState(false)
 refreshMainReadouts()
 
 moveBtn.MouseButton1Click:Connect(function() setMoveLoopState(not moveEnabled) end)
@@ -591,6 +602,7 @@ jumpBtn.MouseButton1Click:Connect(function() setJumpState(not jumpEnabled) end)
 forwardBtn.MouseButton1Click:Connect(function() setForwardState(not forwardEnabled) end)
 orbsBtn.MouseButton1Click:Connect(function() setOrbsState(not orbsEnabled) end)
 bulletBtn.MouseButton1Click:Connect(function() setBulletState(not bulletEnabled) end)
+soulBtn.MouseButton1Click:Connect(function() setSoulState(not soulEnabled) end)
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
@@ -604,6 +616,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		setOrbsState(not orbsEnabled)
 	elseif input.KeyCode == Enum.KeyCode.F5 then
 		setBulletState(not bulletEnabled)
+	elseif input.KeyCode == Enum.KeyCode.F6 then
+		setSoulState(not soulEnabled)
 	elseif input.KeyCode == Enum.KeyCode.Delete then
 		main.Visible = not main.Visible
 	end
@@ -615,6 +629,7 @@ closeBtn.MouseButton1Click:Connect(function()
 	forwardEnabled = false
 	orbsEnabled = false
 	bulletEnabled = false
+	soulEnabled = false
 	fullBrightEnabled = false
 	nightModeEnabled = false
 	applyLighting()
