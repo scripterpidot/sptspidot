@@ -1,0 +1,2 @@
+# sptspidot
+yes
