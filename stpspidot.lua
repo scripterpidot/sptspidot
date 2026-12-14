@@ -17,6 +17,7 @@ local stepDuration = 0.175
 local orbInterval = 0.18
 local bulletInterval = 0.15
 local soulInterval = 0.16
+local auraInterval = 0.22
 
 local moveEnabled = false
 local jumpEnabled = false
@@ -24,6 +25,7 @@ local forwardEnabled = false
 local orbsEnabled = false
 local bulletEnabled = false
 local soulEnabled = false
+local auraEnabled = false
 local fullBrightEnabled = false
 local nightModeEnabled = false
 
@@ -113,8 +115,8 @@ gui.Parent = pg
 
 local main = Instance.new("Frame")
 main.Name = "MainPanel"
-main.Size = UDim2.new(0, 290, 0, 292)
-main.Position = UDim2.new(0.5, -145, 0.5, -146)
+main.Size = UDim2.new(0, 290, 0, 326)
+main.Position = UDim2.new(0.5, -145, 0.5, -163)
 main.BackgroundColor3 = BG_DARK
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -275,10 +277,21 @@ local moveBtn, jumpBtn = makeHalfRow(mainPage, 1)
 local orbsBtn, bulletBtn = makeHalfRow(mainPage, 2)
 local forwardBtn, soulBtn = makeHalfRow(mainPage, 3)
 
+local auraBtn = Instance.new("TextButton")
+auraBtn.Size = UDim2.new(1, 0, 0, 32)
+auraBtn.LayoutOrder = 4
+auraBtn.BackgroundColor3 = BTN_OFF
+auraBtn.Text = "Aura: OFF (F7)"
+auraBtn.TextColor3 = TEXT_MAIN
+auraBtn.Font = Enum.Font.GothamSemibold
+auraBtn.TextSize = 11
+auraBtn.Parent = mainPage
+Instance.new("UICorner", auraBtn).CornerRadius = UDim.new(0, 6)
+
 -- Live loop timing bar right on Main (auto-syncs with Settings)
 local mainTimingBar = Instance.new("Frame")
 mainTimingBar.Size = UDim2.new(1, 0, 0, 28)
-mainTimingBar.LayoutOrder = 4
+mainTimingBar.LayoutOrder = 5
 mainTimingBar.BackgroundColor3 = PANEL_DARK
 mainTimingBar.Parent = mainPage
 Instance.new("UICorner", mainTimingBar).CornerRadius = UDim.new(0, 6)
@@ -295,7 +308,7 @@ mainTimingLbl.Parent = mainTimingBar
 
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Size = UDim2.new(1, 0, 0, 22)
-statusLbl.LayoutOrder = 5
+statusLbl.LayoutOrder = 6
 statusLbl.BackgroundTransparency = 1
 statusLbl.Text = "Status: Idle | Del: Hide UI"
 statusLbl.TextColor3 = TEXT_MUTED
@@ -362,11 +375,11 @@ nightBtn.Parent = lightRow
 Instance.new("UICorner", nightBtn).CornerRadius = UDim.new(0, 6)
 
 local settingsNote = Instance.new("TextLabel")
-settingsNote.Size = UDim2.new(1, 0, 0, 34)
+settingsNote.Size = UDim2.new(1, 0, 0, 44)
 settingsNote.LayoutOrder = 3
 settingsNote.BackgroundTransparency = 1
 settingsNote.TextWrapped = true
-settingsNote.Text = "F1 Move | F2 Jump | F3 Forward | F4 Orbs | F5 Bullet | F6 Soul\nDel: Hide/Show UI"
+settingsNote.Text = "F1 Move | F2 Jump | F3 Forward | F4 Orbs\nF5 Bullet | F6 Soul | F7 Aura(X) | Del: UI"
 settingsNote.TextColor3 = TEXT_MUTED
 settingsNote.Font = Enum.Font.Gotham
 settingsNote.TextSize = 10
@@ -503,6 +516,18 @@ task.spawn(function()
 	end
 end)
 
+-- Aura (X) loop on F7 for PSY AFK & FS AFK
+task.spawn(function()
+	while gui and gui.Parent do
+		if auraEnabled then
+			tapKey(Enum.KeyCode.X)
+			task.wait(auraInterval)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
 local function setMoveLoopState(state)
 	moveEnabled = state
 	moveBtn.Text = "Move: " .. (moveEnabled and "ON (F1)" or "OFF (F1)")
@@ -589,12 +614,19 @@ local function setSoulState(state)
 	styleToggle(soulBtn, soulEnabled)
 end
 
+local function setAuraState(state)
+	auraEnabled = state
+	auraBtn.Text = "Aura: " .. (auraEnabled and "ON (F7)" or "OFF (F7)")
+	styleToggle(auraBtn, auraEnabled)
+end
+
 setMoveLoopState(false)
 setJumpState(false)
 setForwardState(false)
 setOrbsState(false)
 setBulletState(false)
 setSoulState(false)
+setAuraState(false)
 refreshMainReadouts()
 
 moveBtn.MouseButton1Click:Connect(function() setMoveLoopState(not moveEnabled) end)
@@ -603,6 +635,7 @@ forwardBtn.MouseButton1Click:Connect(function() setForwardState(not forwardEnabl
 orbsBtn.MouseButton1Click:Connect(function() setOrbsState(not orbsEnabled) end)
 bulletBtn.MouseButton1Click:Connect(function() setBulletState(not bulletEnabled) end)
 soulBtn.MouseButton1Click:Connect(function() setSoulState(not soulEnabled) end)
+auraBtn.MouseButton1Click:Connect(function() setAuraState(not auraEnabled) end)
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then return end
@@ -618,6 +651,8 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		setBulletState(not bulletEnabled)
 	elseif input.KeyCode == Enum.KeyCode.F6 then
 		setSoulState(not soulEnabled)
+	elseif input.KeyCode == Enum.KeyCode.F7 then
+		setAuraState(not auraEnabled)
 	elseif input.KeyCode == Enum.KeyCode.Delete then
 		main.Visible = not main.Visible
 	end
@@ -630,6 +665,7 @@ closeBtn.MouseButton1Click:Connect(function()
 	orbsEnabled = false
 	bulletEnabled = false
 	soulEnabled = false
+	auraEnabled = false
 	fullBrightEnabled = false
 	nightModeEnabled = false
 	applyLighting()
