@@ -1,19 +1,22 @@
--- Custom Multi-Tab Utility & Macro Hub
+-- Enhanced Macro - SPTS
 -- Default baseline: 1024x768 @ 75Hz | Toggle UI: Delete (configurable in Settings)
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local Lighting = game:GetService("Lighting")
+
+local VirtualInputManager = nil
+pcall(function()
+	VirtualInputManager = game:GetService("VirtualInputManager")
+end)
 
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- Remove any leftover GUI from previous runs
+-- Clean up previous UI instance
 do
 	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
-	local existing = playerGui:FindFirstChild("PidotHubGui")
+	local existing = playerGui:FindFirstChild("EnhancedMacroSptsGui")
 	if existing then
 		existing:Destroy()
 	end
@@ -27,21 +30,20 @@ local State = {
 	UiToggleKey = Enum.KeyCode.Delete,
 	ListeningForUiKey = false,
 
-	-- AUTO > Movement
+	-- AUTO > Movements (no original key names shown)
 	AutoMove = false,
 	AutoJump = false,
 	AutoForward = false,
 	AutoDash = false,
 
-	-- AUTO > Combat / Skills
-	AutoOrb = false,        -- Energy Sphere (renamed to Orb) -> R
-	AutoPunch = false,      -- Bullet Punch -> F
-	AutoSoulAttack = false, -- Soul Attack -> B
+	-- AUTO > Combat (no original key names shown)
+	AutoOrb = false,
+	AutoBulletPunch = false,
+	AutoSoulAttack = false,
 
-	-- AUTO > Toggles (non-moving / low-profile)
-	WalkRunToggle = false,  -- Ctrl
-	AuraToggle = false,     -- X
-	AntiAfkPulse = false,   -- Idle pulse for psy/stationary training
+	-- AUTO > Toggles (no original key names shown)
+	WalkRun = false,
+	AuraToggle = false,
 
 	-- NPC Scanner (Resolution-aware)
 	NpcScanEnabled = false,
@@ -50,16 +52,29 @@ local State = {
 	ScanBox = { Left = 82, Top = 169, Right = 870, Bottom = 353 },
 	TargetHex = "EDC886",
 	Tolerance = 25,
-	ScanInterval = 0.15, -- 150 ms
-	Cooldown = 0.35,     -- 350 ms
+	ScanInterval = 0.15,
+	Cooldown = 0.35,
 	MoveMouse = true,
 	NpcTriggerKey = Enum.KeyCode.R,
 
 	-- Settings & Visuals
-	MoveHold = 0.40, -- Hold duration for directional movement keys
+	MoveHold = 0.40,
 	FullBright = false,
 	NightMode = false,
-	Transparency = 0.05, -- 0 = solid, higher = more transparent
+	Transparency = 0.05,
+}
+
+-- Internal key codes used for actual input dispatch (hidden from row labels)
+local InternalKeys = {
+	MoveSequence = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D },
+	Jump = Enum.KeyCode.Space,
+	Forward = Enum.KeyCode.W,
+	Dash = Enum.KeyCode.Q,
+	Orb = Enum.KeyCode.R,
+	BulletPunch = Enum.KeyCode.F,
+	SoulAttack = Enum.KeyCode.B,
+	WalkRun = Enum.KeyCode.LeftControl,
+	Aura = Enum.KeyCode.X,
 }
 
 local ResolutionPresets = {
@@ -69,7 +84,6 @@ local ResolutionPresets = {
 	["1920x1080"] = Vector2.new(1920, 1080),
 }
 
--- Save original lighting so Full Bright / Night Mode can restore cleanly
 local OriginalLighting = {
 	Ambient = Lighting.Ambient,
 	OutdoorAmbient = Lighting.OutdoorAmbient,
@@ -79,27 +93,50 @@ local OriginalLighting = {
 	GlobalShadows = Lighting.GlobalShadows,
 }
 
--- UI reference registry for live updates (toggles, keybind labels, transparency)
 local UIRefs = {
 	ToggleButtons = {},
 	KeybindButtons = {},
-	MainFrame = nil,
 	SkinnableFrames = {},
+	Pages = {},
 }
 
 -- ==========================================
 -- INPUT & RESOLUTION HELPERS
 -- ==========================================
-local function tapKey(keyCode, holdDuration)
-	VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-	task.wait(holdDuration or 0.03)
-	VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+local function sendKeyDown(keyCode)
+	if VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+		end)
+	end
 end
 
-local function holdKeyFor(keyCode, duration)
-	VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+local function sendKeyUp(keyCode)
+	if VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+		end)
+	end
+end
+
+local function tapKey(keyCode, holdTime)
+	sendKeyDown(keyCode)
+	task.wait(holdTime or 0.03)
+	sendKeyUp(keyCode)
+end
+
+local function holdKey(keyCode, duration)
+	sendKeyDown(keyCode)
 	task.wait(duration)
-	VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+	sendKeyUp(keyCode)
+end
+
+local function moveMouseTo(x, y)
+	if VirtualInputManager then
+		pcall(function()
+			VirtualInputManager:SendMouseMoveEvent(x, y, game)
+		end)
+	end
 end
 
 local function getActiveResolution()
@@ -138,8 +175,14 @@ local function colorWithinTolerance(c1, c2, tol)
 	return dr <= tol and dg <= tol and db <= tol
 end
 
--- Scans for target NPC/part cues whose viewport projection falls inside the scaled scan box
 local function findNpcCueInScaledArea()
+	if not Camera then
+		Camera = workspace.CurrentCamera
+	end
+	if not Camera then
+		return nil
+	end
+
 	local minPt, maxPt = getScaledScanRect()
 	local targetCol = hexToColor3(State.TargetHex)
 
@@ -164,7 +207,7 @@ local function findNpcCueInScaledArea()
 end
 
 -- ==========================================
--- LIGHTING & PANIC STOP HELPERS
+-- LIGHTING & STATE HELPERS
 -- ==========================================
 local function applyLightingState()
 	if State.FullBright then
@@ -207,22 +250,34 @@ local function refreshAllVisuals()
 
 	for _, frame in ipairs(UIRefs.SkinnableFrames) do
 		if frame and frame:IsA("GuiObject") then
-			frame.BackgroundTransparency = math.clamp(State.Transparency, 0, 0.85)
+			frame.BackgroundTransparency = math.clamp(State.Transparency, 0, 0.80)
 		end
 	end
 end
 
-local function setToggle(stateKey, value)
+local function onStateToggled(stateKey, value)
 	State[stateKey] = value
-	if stateKey == "FullBright" and value then
-		State.NightMode = false
+
+	if stateKey == "FullBright" then
+		if value then
+			State.NightMode = false
+		end
 		applyLightingState()
-	elseif stateKey == "NightMode" and value then
-		State.FullBright = false
+	elseif stateKey == "NightMode" then
+		if value then
+			State.FullBright = false
+		end
 		applyLightingState()
-	elseif stateKey == "FullBright" or stateKey == "NightMode" then
-		applyLightingState()
+	elseif stateKey == "WalkRun" then
+		task.spawn(function()
+			tapKey(InternalKeys.WalkRun, 0.03)
+		end)
+	elseif stateKey == "AuraToggle" then
+		task.spawn(function()
+			tapKey(InternalKeys.Aura, 0.03)
+		end)
 	end
+
 	refreshAllVisuals()
 end
 
@@ -232,9 +287,8 @@ local function stopAllAutomations()
 	State.AutoForward = false
 	State.AutoDash = false
 	State.AutoOrb = false
-	State.AutoPunch = false
+	State.AutoBulletPunch = false
 	State.AutoSoulAttack = false
-	State.AntiAfkPulse = false
 	State.NpcScanEnabled = false
 	refreshAllVisuals()
 end
@@ -243,7 +297,7 @@ end
 -- BUILD GUI (580x430, Black / White / Red)
 -- ==========================================
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "PidotHubGui"
+screenGui.Name = "EnhancedMacroSptsGui"
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
@@ -261,7 +315,7 @@ mainFrame.Parent = screenGui
 UIRefs.MainFrame = mainFrame
 table.insert(UIRefs.SkinnableFrames, mainFrame)
 
--- Header Bar
+-- Header
 local header = Instance.new("Frame")
 header.Name = "Header"
 header.Size = UDim2.new(1, 0, 0, 40)
@@ -280,26 +334,26 @@ local titleLabel = Instance.new("TextLabel")
 titleLabel.Size = UDim2.new(1, -130, 1, 0)
 titleLabel.Position = UDim2.fromOffset(24, 0)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "PIDOT CONTROL PANEL"
+titleLabel.Text = "Enhanced Macro - SPTS"
 titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
 titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 15
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.Parent = header
 
-local panicBtn = Instance.new("TextButton")
-panicBtn.Size = UDim2.fromOffset(92, 26)
-panicBtn.Position = UDim2.new(1, -104, 0, 7)
-panicBtn.BackgroundColor3 = Color3.fromRGB(205, 32, 44)
-panicBtn.BorderSizePixel = 0
-panicBtn.Text = "STOP ALL"
-panicBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-panicBtn.Font = Enum.Font.GothamBold
-panicBtn.TextSize = 11
-panicBtn.Parent = header
-panicBtn.MouseButton1Click:Connect(stopAllAutomations)
+local stopAllBtn = Instance.new("TextButton")
+stopAllBtn.Size = UDim2.fromOffset(92, 26)
+stopAllBtn.Position = UDim2.new(1, -104, 0, 7)
+stopAllBtn.BackgroundColor3 = Color3.fromRGB(205, 32, 44)
+stopAllBtn.BorderSizePixel = 0
+stopAllBtn.Text = "STOP ALL"
+stopAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stopAllBtn.Font = Enum.Font.GothamBold
+stopAllBtn.TextSize = 11
+stopAllBtn.Parent = header
+stopAllBtn.MouseButton1Click:Connect(stopAllAutomations)
 
--- Tab Strip
+-- Tab Bar
 local tabBar = Instance.new("Frame")
 tabBar.Name = "TabBar"
 tabBar.Size = UDim2.new(1, 0, 0, 36)
@@ -330,10 +384,9 @@ local function createTabButton(name, index, total)
 	page.Position = UDim2.fromOffset(8, 82)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
-	page.ScrollBarThickness = 5
+	page.ScrollBarThickness = 6
 	page.ScrollBarImageColor3 = Color3.fromRGB(205, 32, 44)
-	page.CanvasSize = UDim2.fromOffset(0, 0)
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.CanvasSize = UDim2.fromOffset(0, 520)
 	page.Visible = false
 	page.Parent = mainFrame
 
@@ -343,17 +396,23 @@ local function createTabButton(name, index, total)
 	listLayout.Parent = page
 
 	local pad = Instance.new("UIPadding")
-	pad.PaddingBottom = UDim.new(0, 12)
+	pad.PaddingTop = UDim.new(0, 4)
+	pad.PaddingBottom = UDim.new(0, 14)
 	pad.Parent = page
+
+	listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		page.CanvasSize = UDim2.fromOffset(0, listLayout.AbsoluteContentSize.Y + 24)
+	end)
 
 	tabPages[name] = page
 	tabButtons[name] = btn
+	table.insert(UIRefs.Pages, page)
 
 	btn.MouseButton1Click:Connect(function()
 		for tName, tPage in pairs(tabPages) do
-			local isSelected = (tName == name)
-			tPage.Visible = isSelected
-			tabButtons[tName].BackgroundColor3 = isSelected and Color3.fromRGB(205, 32, 44) or Color3.fromRGB(26, 26, 30)
+			local selected = (tName == name)
+			tPage.Visible = selected
+			tabButtons[tName].BackgroundColor3 = selected and Color3.fromRGB(205, 32, 44) or Color3.fromRGB(26, 26, 30)
 			tabButtons[tName].TextColor3 = Color3.fromRGB(255, 255, 255)
 		end
 	end)
@@ -361,10 +420,9 @@ local function createTabButton(name, index, total)
 	return page
 end
 
--- UI Row Builders
 local function addSectionHeader(parent, text, order)
 	local holder = Instance.new("Frame")
-	holder.Size = UDim2.new(1, 0, 0, 24)
+	holder.Size = UDim2.new(1, -6, 0, 24)
 	holder.BackgroundTransparency = 1
 	holder.LayoutOrder = order
 	holder.Parent = parent
@@ -388,9 +446,9 @@ local function addSectionHeader(parent, text, order)
 	lbl.Parent = holder
 end
 
-local function addToggleRow(parent, labelText, subText, stateKey, order)
+local function addToggleRow(parent, labelText, stateKey, order)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
+	row.Size = UDim2.new(1, -6, 0, 38)
 	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
 	row.BorderSizePixel = 1
@@ -398,10 +456,10 @@ local function addToggleRow(parent, labelText, subText, stateKey, order)
 	row.Parent = parent
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(0.66, -10, 1, 0)
+	lbl.Size = UDim2.new(0.72, -10, 1, 0)
 	lbl.Position = UDim2.fromOffset(10, 0)
 	lbl.BackgroundTransparency = 1
-	lbl.Text = subText and (labelText .. "  (" .. subText .. ")") or labelText
+	lbl.Text = labelText
 	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
@@ -410,8 +468,8 @@ local function addToggleRow(parent, labelText, subText, stateKey, order)
 	lbl.Parent = row
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(76, 26)
-	btn.Position = UDim2.new(1, -86, 0.5, -13)
+	btn.Size = UDim2.fromOffset(78, 26)
+	btn.Position = UDim2.new(1, -88, 0.5, -13)
 	btn.BackgroundColor3 = Color3.fromRGB(34, 34, 38)
 	btn.BorderSizePixel = 0
 	btn.Text = "OFF"
@@ -422,14 +480,14 @@ local function addToggleRow(parent, labelText, subText, stateKey, order)
 
 	UIRefs.ToggleButtons[stateKey] = btn
 	btn.MouseButton1Click:Connect(function()
-		setToggle(stateKey, not State[stateKey])
+		onStateToggled(stateKey, not State[stateKey])
 	end)
 end
 
 local function addStepperRow(parent, labelText, getDisplayFn, onStepFn, order)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
-	row.BackgroundColor3 = UDim2.fromRGB(24, 24, 28)
+	row.Size = UDim2.new(1, -6, 0, 38)
+	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
 	row.BorderSizePixel = 1
 	row.LayoutOrder = order
@@ -491,7 +549,6 @@ local function addStepperRow(parent, labelText, getDisplayFn, onStepFn, order)
 	end)
 end
 
--- Create the 3 tabs
 local autoPage = createTabButton("AUTO", 1, 3)
 local npcPage = createTabButton("NPC", 2, 3)
 local settingsPage = createTabButton("Settings", 3, 3)
@@ -500,31 +557,30 @@ local settingsPage = createTabButton("Settings", 3, 3)
 -- TAB 1: AUTO
 -- ==========================================
 addSectionHeader(autoPage, "Movements", 1)
-addToggleRow(autoPage, "Move (WASD)", "F1", "AutoMove", 2)
-addToggleRow(autoPage, "Jump (Space)", "F2", "AutoJump", 3)
-addToggleRow(autoPage, "Forward (W)", "F3", "AutoForward", 4)
-addToggleRow(autoPage, "Dash (Q)", "F4", "AutoDash", 5)
+addToggleRow(autoPage, "Move", "AutoMove", 2)
+addToggleRow(autoPage, "Jump", "AutoJump", 3)
+addToggleRow(autoPage, "Forward", "AutoForward", 4)
+addToggleRow(autoPage, "Dash", "AutoDash", 5)
 
-addSectionHeader(autoPage, "Combat / Skills", 6)
-addToggleRow(autoPage, "Orb (Energy Sphere)", "R -> F5", "AutoOrb", 7)
-addToggleRow(autoPage, "Bullet Punch", "F -> F6", "AutoPunch", 8)
-addToggleRow(autoPage, "Soul Attack", "B -> F7", "AutoSoulAttack", 9)
+addSectionHeader(autoPage, "Combat", 6)
+addToggleRow(autoPage, "Orb", "AutoOrb", 7)
+addToggleRow(autoPage, "Bullet Punch", "AutoBulletPunch", 8)
+addToggleRow(autoPage, "Soul Attack", "AutoSoulAttack", 9)
 
-addSectionHeader(autoPage, "Toggles (Low-Profile / No Auto-Key)", 10)
-addToggleRow(autoPage, "Walk/Run", "Ctrl", "WalkRunToggle", 11)
-addToggleRow(autoPage, "Aura On/Off", "X", "AuraToggle", 12)
-addToggleRow(autoPage, "Anti-AFK Idle Pulse", "Stationary / Psy", "AntiAfkPulse", 13)
+addSectionHeader(autoPage, "Toggles", 10)
+addToggleRow(autoPage, "Walk/Run", "WalkRun", 11)
+addToggleRow(autoPage, "Aura On/Off", "AuraToggle", 12)
 
 -- ==========================================
--- TAB 2: NPC (Resolution-Scaled Scanner)
+-- TAB 2: NPC
 -- ==========================================
-addSectionHeader(npcPage, "NPC Scanner & Macro", 1)
-addToggleRow(npcPage, "NPC Scan Trigger", "R Key | Tol 25", "NpcScanEnabled", 2)
-addToggleRow(npcPage, "Move Mouse to Target", "Optional Aim", "MoveMouse", 3)
+addSectionHeader(npcPage, "NPC Scanner", 1)
+addToggleRow(npcPage, "NPC Scan Trigger", "NpcScanEnabled", 2)
+addToggleRow(npcPage, "Move Mouse to Target", "MoveMouse", 3)
 
 local resOrder = { "1024x768", "1280x720", "1366x768", "1920x1080", "Auto" }
 local resIndex = 1
-addStepperRow(npcPage, "Resolution Preset", function()
+addStepperRow(npcPage, "Resolution", function()
 	return State.ResolutionMode
 end, function(dir)
 	resIndex = ((resIndex - 1 + dir) % #resOrder) + 1
@@ -537,7 +593,7 @@ end, function(dir)
 	State.ScanInterval = math.clamp(State.ScanInterval + (dir * 0.05), 0.05, 1.00)
 end, 5)
 
-addStepperRow(npcPage, "Trigger Cooldown", function()
+addStepperRow(npcPage, "Cooldown", function()
 	return tostring(math.round(State.Cooldown * 1000)) .. " ms"
 end, function(dir)
 	State.Cooldown = math.clamp(State.Cooldown + (dir * 0.05), 0.10, 2.00)
@@ -550,9 +606,9 @@ end, function(dir)
 end, 7)
 
 -- ==========================================
--- TAB 3: Settings (No Shortcut Banner)
+-- TAB 3: Settings
 -- ==========================================
-addSectionHeader(settingsPage, "Controls & Visuals", 1)
+addSectionHeader(settingsPage, "Settings", 1)
 
 addStepperRow(settingsPage, "Move Hold", function()
 	return string.format("%.2fs", State.MoveHold)
@@ -560,13 +616,12 @@ end, function(dir)
 	State.MoveHold = math.clamp(State.MoveHold + (dir * 0.05), 0.05, 2.00)
 end, 2)
 
-addToggleRow(settingsPage, "Full Bright", "Bright Lighting", "FullBright", 3)
-addToggleRow(settingsPage, "Night Mode", "Low-Glare Dark", "NightMode", 4)
+addToggleRow(settingsPage, "Full Bright", "FullBright", 3)
+addToggleRow(settingsPage, "Night Mode", "NightMode", 4)
 
--- UI Toggle key selector row
 do
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, 0, 0, 38)
+	row.Size = UDim2.new(1, -6, 0, 38)
 	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
 	row.BorderSizePixel = 1
@@ -577,7 +632,7 @@ do
 	lbl.Size = UDim2.new(0.55, -10, 1, 0)
 	lbl.Position = UDim2.fromOffset(10, 0)
 	lbl.BackgroundTransparency = 1
-	lbl.Text = "UI Toggle Key"
+	lbl.Text = "UI Toggle"
 	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
@@ -609,120 +664,121 @@ end, function(dir)
 	refreshAllVisuals()
 end, 6)
 
--- Default to AUTO tab
-tabPages["AUTO"].Visible = true
+-- Initial tab selection
+autoPage.Visible = true
 tabButtons["AUTO"].BackgroundColor3 = Color3.fromRGB(205, 32, 44)
 tabButtons["AUTO"].TextColor3 = Color3.fromRGB(255, 255, 255)
 refreshAllVisuals()
 
 -- ==========================================
--- HOTKEYS (F1-F7 + Configurable UI Toggle)
+-- UI TOGGLE KEY LISTENER
 -- ==========================================
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if State.ListeningForUiKey and input.UserInputType == Enum.UserInputType.Keyboard then
-		if input.KeyCode ~= Enum.KeyCode.Unknown then
-			State.UiToggleKey = input.KeyCode
-		end
-		State.ListeningForUiKey = false
-		refreshAllVisuals()
-		return
-	end
-
+UserInputService.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.Keyboard then
+		if State.ListeningForUiKey then
+			if input.KeyCode ~= Enum.KeyCode.Unknown then
+				State.UiToggleKey = input.KeyCode
+			end
+			State.ListeningForUiKey = false
+			refreshAllVisuals()
+			return
+		end
+
 		if input.KeyCode == State.UiToggleKey then
 			State.Visible = not State.Visible
 			mainFrame.Visible = State.Visible
-			return
-		end
-
-		if gameProcessed then
-			return
-		end
-
-		if input.KeyCode == Enum.KeyCode.F1 then
-			setToggle("AutoMove", not State.AutoMove)
-		elseif input.KeyCode == Enum.KeyCode.F2 then
-			setToggle("AutoJump", not State.AutoJump)
-		elseif input.KeyCode == Enum.KeyCode.F3 then
-			setToggle("AutoForward", not State.AutoForward)
-		elseif input.KeyCode == Enum.KeyCode.F4 then
-			setToggle("AutoDash", not State.AutoDash)
-		elseif input.KeyCode == Enum.KeyCode.F5 then
-			setToggle("AutoOrb", not State.AutoOrb)
-		elseif input.KeyCode == Enum.KeyCode.F6 then
-			setToggle("AutoPunch", not State.AutoPunch)
-		elseif input.KeyCode == Enum.KeyCode.F7 then
-			setToggle("AutoSoulAttack", not State.AutoSoulAttack)
 		end
 	end
 end)
 
 -- ==========================================
--- EXECUTION LOOPS
+-- INDEPENDENT LOOPS
 -- ==========================================
-local wasdKeys = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D }
-local wasdIndex = 1
-
--- Movement & Anti-AFK loop
+-- 1. Directional movement loop
 task.spawn(function()
-	local lastAfk = os.clock()
+	local idx = 1
 	while true do
 		if State.AutoMove then
-			local k = wasdKeys[wasdIndex]
-			wasdIndex = (wasdIndex % #wasdKeys) + 1
-			holdKeyFor(k, State.MoveHold)
+			local keyCode = InternalKeys.MoveSequence[idx]
+			idx = (idx % #InternalKeys.MoveSequence) + 1
+			holdKey(keyCode, State.MoveHold)
 		elseif State.AutoForward then
-			holdKeyFor(Enum.KeyCode.W, State.MoveHold)
+			holdKey(InternalKeys.Forward, State.MoveHold)
+		else
+			task.wait(0.05)
 		end
-
-		if State.AutoJump then
-			tapKey(Enum.KeyCode.Space, 0.03)
-		end
-
-		if State.AutoDash then
-			tapKey(Enum.KeyCode.Q, 0.03)
-		end
-
-		if State.AntiAfkPulse and (os.clock() - lastAfk) >= 25 then
-			-- Subtle non-moving input nudge for stationary / psy training
-			VirtualInputManager:SendMouseMoveEvent(1, 0, game)
-			lastAfk = os.clock()
-		end
-
-		task.wait(0.08)
 	end
 end)
 
--- Combat / Skills loop (Orb = R, Bullet Punch = F, Soul Attack = B)
+-- 2. Jump loop
+task.spawn(function()
+	while true do
+		if State.AutoJump then
+			tapKey(InternalKeys.Jump, 0.03)
+			task.wait(0.15)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+-- 3. Dash loop
+task.spawn(function()
+	while true do
+		if State.AutoDash then
+			tapKey(InternalKeys.Dash, 0.03)
+			task.wait(0.15)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+-- 4. Combat loops (independent so toggling one never stalls another)
 task.spawn(function()
 	while true do
 		if State.AutoOrb then
-			tapKey(Enum.KeyCode.R, 0.03)
+			tapKey(InternalKeys.Orb, 0.03)
 			task.wait(0.08)
+		else
+			task.wait(0.05)
 		end
-		if State.AutoPunch then
-			tapKey(Enum.KeyCode.F, 0.03)
-			task.wait(0.08)
-		end
-		if State.AutoSoulAttack then
-			tapKey(Enum.KeyCode.B, 0.03)
-			task.wait(0.08)
-		end
-		task.wait(0.06)
 	end
 end)
 
--- NPC resolution-scaled scanner loop
+task.spawn(function()
+	while true do
+		if State.AutoBulletPunch then
+			tapKey(InternalKeys.BulletPunch, 0.03)
+			task.wait(0.08)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		if State.AutoSoulAttack then
+			tapKey(InternalKeys.SoulAttack, 0.03)
+			task.wait(0.08)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+-- 5. NPC resolution-scaled scanner loop
 task.spawn(function()
 	local lastTrigger = 0
 	while true do
 		if State.NpcScanEnabled then
 			local now = os.clock()
 			if (now - lastTrigger) >= State.Cooldown then
-				local targetPos = findNpcCueInScaledArea()
-				if targetPos then
+				local pos = findNpcCueInScaledArea()
+				if pos then
 					if State.MoveMouse then
-						VirtualInputManager:SendMouseMoveEvent(targetPos.X, targetPos.Y, game)
+						moveMouseTo(pos.X, pos.Y)
 						task.wait(0.02)
 					end
 					tapKey(State.NpcTriggerKey, 0.03)
