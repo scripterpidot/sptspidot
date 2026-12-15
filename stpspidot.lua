@@ -13,7 +13,18 @@ end)
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- Clean up previous UI instance
+local SCARLET = Color3.fromRGB(255, 36, 0) -- #FF2400
+local BG_MAIN = Color3.fromRGB(14, 14, 16)
+local BG_HEADER = Color3.fromRGB(22, 22, 26)
+local BG_TABBAR = Color3.fromRGB(18, 18, 21)
+local BG_ROW = Color3.fromRGB(24, 24, 28)
+local BG_BTN_OFF = Color3.fromRGB(36, 36, 42)
+local BG_INPUT = Color3.fromRGB(16, 16, 19)
+local BORDER_SUBTLE = Color3.fromRGB(48, 48, 56)
+local TEXT_WHITE = Color3.fromRGB(255, 255, 255)
+local TEXT_SOFT = Color3.fromRGB(215, 215, 220)
+
+-- Clean up any previous GUI instance
 do
 	local playerGui = LocalPlayer:WaitForChild("PlayerGui")
 	local existing = playerGui:FindFirstChild("EnhancedMacroSptsGui")
@@ -30,18 +41,18 @@ local State = {
 	UiToggleKey = Enum.KeyCode.Delete,
 	ListeningForUiKey = false,
 
-	-- AUTO > Movements (no original key names shown)
+	-- AUTO > Movements
 	AutoMove = false,
 	AutoJump = false,
 	AutoForward = false,
 	AutoDash = false,
 
-	-- AUTO > Combat (no original key names shown)
+	-- AUTO > Combat
 	AutoOrb = false,
 	AutoBulletPunch = false,
 	AutoSoulAttack = false,
 
-	-- AUTO > Toggles (no original key names shown)
+	-- AUTO > Toggles
 	WalkRun = false,
 	AuraToggle = false,
 
@@ -64,17 +75,16 @@ local State = {
 	Transparency = 0.05,
 }
 
--- Internal key codes used for actual input dispatch (hidden from row labels)
-local InternalKeys = {
-	MoveSequence = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D },
-	Jump = Enum.KeyCode.Space,
-	Forward = Enum.KeyCode.W,
-	Dash = Enum.KeyCode.Q,
-	Orb = Enum.KeyCode.R,
-	BulletPunch = Enum.KeyCode.F,
-	SoulAttack = Enum.KeyCode.B,
-	WalkRun = Enum.KeyCode.LeftControl,
-	Aura = Enum.KeyCode.X,
+local AutoFeatureMeta = {
+	AutoMove = { label = "Move", keyLabel = "F1", toggleKey = Enum.KeyCode.F1, actionKeys = { Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D } },
+	AutoJump = { label = "Jump", keyLabel = "F2", toggleKey = Enum.KeyCode.F2, actionKey = Enum.KeyCode.Space },
+	AutoForward = { label = "Forward", keyLabel = "F3", toggleKey = Enum.KeyCode.F3, actionKey = Enum.KeyCode.W },
+	AutoDash = { label = "Dash", keyLabel = "F4", toggleKey = Enum.KeyCode.F4, actionKey = Enum.KeyCode.Q },
+	AutoOrb = { label = "Energy Sphere", keyLabel = "F5", toggleKey = Enum.KeyCode.F5, actionKey = Enum.KeyCode.R },
+	AutoBulletPunch = { label = "Bullet Punch", keyLabel = "F6", toggleKey = Enum.KeyCode.F6, actionKey = Enum.KeyCode.F },
+	AutoSoulAttack = { label = "Soul Attack", keyLabel = "F7", toggleKey = Enum.KeyCode.F7, actionKey = Enum.KeyCode.B },
+	WalkRun = { label = "Walk/Run", keyLabel = "No Key", toggleKey = nil, actionKey = Enum.KeyCode.LeftControl },
+	AuraToggle = { label = "Aura On/Off", keyLabel = "No Key", toggleKey = nil, actionKey = Enum.KeyCode.X },
 }
 
 local ResolutionPresets = {
@@ -97,12 +107,19 @@ local UIRefs = {
 	ToggleButtons = {},
 	KeybindButtons = {},
 	SkinnableFrames = {},
-	Pages = {},
+	NumberSyncFns = {},
 }
 
 -- ==========================================
--- INPUT & RESOLUTION HELPERS
+-- STYLE & INPUT HELPERS
 -- ==========================================
+local function addCorner(instance, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius or 6)
+	corner.Parent = instance
+	return corner
+end
+
 local function sendKeyDown(keyCode)
 	if VirtualInputManager then
 		pcall(function()
@@ -207,7 +224,7 @@ local function findNpcCueInScaledArea()
 end
 
 -- ==========================================
--- LIGHTING & STATE HELPERS
+-- LIGHTING, VISIBILITY & STATE HELPERS
 -- ==========================================
 local function applyLightingState()
 	if State.FullBright then
@@ -238,8 +255,8 @@ local function refreshAllVisuals()
 	for stateKey, btn in pairs(UIRefs.ToggleButtons) do
 		local active = State[stateKey] == true
 		btn.Text = active and "ON" or "OFF"
-		btn.BackgroundColor3 = active and Color3.fromRGB(205, 32, 44) or Color3.fromRGB(34, 34, 38)
-		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btn.BackgroundColor3 = active and SCARLET or BG_BTN_OFF
+		btn.TextColor3 = TEXT_WHITE
 	end
 
 	for keyId, btn in pairs(UIRefs.KeybindButtons) do
@@ -252,6 +269,17 @@ local function refreshAllVisuals()
 		if frame and frame:IsA("GuiObject") then
 			frame.BackgroundTransparency = math.clamp(State.Transparency, 0, 0.80)
 		end
+	end
+
+	for _, syncFn in ipairs(UIRefs.NumberSyncFns) do
+		pcall(syncFn)
+	end
+end
+
+local function setPanelVisible(vis)
+	State.Visible = vis
+	if UIRefs.MainFrame then
+		UIRefs.MainFrame.Visible = vis
 	end
 end
 
@@ -270,11 +298,11 @@ local function onStateToggled(stateKey, value)
 		applyLightingState()
 	elseif stateKey == "WalkRun" then
 		task.spawn(function()
-			tapKey(InternalKeys.WalkRun, 0.03)
+			tapKey(AutoFeatureMeta.WalkRun.actionKey, 0.03)
 		end)
 	elseif stateKey == "AuraToggle" then
 		task.spawn(function()
-			tapKey(InternalKeys.Aura, 0.03)
+			tapKey(AutoFeatureMeta.AuraToggle.actionKey, 0.03)
 		end)
 	end
 
@@ -294,7 +322,7 @@ local function stopAllAutomations()
 end
 
 -- ==========================================
--- BUILD GUI (580x430, Black / White / Red)
+-- BUILD GUI (580x430, Rounded, Scarlet #FF2400)
 -- ==========================================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "EnhancedMacroSptsGui"
@@ -306,61 +334,71 @@ local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainPanel"
 mainFrame.Size = UDim2.fromOffset(580, 430)
 mainFrame.Position = UDim2.new(0.5, -290, 0.5, -215)
-mainFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 16)
-mainFrame.BorderColor3 = Color3.fromRGB(205, 32, 44)
+mainFrame.BackgroundColor3 = BG_MAIN
+mainFrame.BorderColor3 = SCARLET
 mainFrame.BorderSizePixel = 2
 mainFrame.Active = true
 mainFrame.Draggable = true
 mainFrame.Parent = screenGui
 UIRefs.MainFrame = mainFrame
 table.insert(UIRefs.SkinnableFrames, mainFrame)
+addCorner(mainFrame, 12)
 
 -- Header
 local header = Instance.new("Frame")
 header.Name = "Header"
-header.Size = UDim2.new(1, 0, 0, 40)
-header.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+header.Size = UDim2.new(1, -12, 0, 40)
+header.Position = UDim2.fromOffset(6, 6)
+header.BackgroundColor3 = BG_HEADER
 header.BorderSizePixel = 0
 header.Parent = mainFrame
+addCorner(header, 8)
 
 local titleAccent = Instance.new("Frame")
 titleAccent.Size = UDim2.fromOffset(5, 20)
 titleAccent.Position = UDim2.fromOffset(12, 10)
-titleAccent.BackgroundColor3 = Color3.fromRGB(215, 35, 48)
+titleAccent.BackgroundColor3 = SCARLET
 titleAccent.BorderSizePixel = 0
 titleAccent.Parent = header
+addCorner(titleAccent, 3)
 
 local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(1, -130, 1, 0)
+titleLabel.Size = UDim2.new(1, -60, 1, 0)
 titleLabel.Position = UDim2.fromOffset(24, 0)
 titleLabel.BackgroundTransparency = 1
 titleLabel.Text = "Enhanced Macro - SPTS"
-titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.TextColor3 = TEXT_WHITE
 titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 15
 titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.Parent = header
 
-local stopAllBtn = Instance.new("TextButton")
-stopAllBtn.Size = UDim2.fromOffset(92, 26)
-stopAllBtn.Position = UDim2.new(1, -104, 0, 7)
-stopAllBtn.BackgroundColor3 = Color3.fromRGB(205, 32, 44)
-stopAllBtn.BorderSizePixel = 0
-stopAllBtn.Text = "STOP ALL"
-stopAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-stopAllBtn.Font = Enum.Font.GothamBold
-stopAllBtn.TextSize = 11
-stopAllBtn.Parent = header
-stopAllBtn.MouseButton1Click:Connect(stopAllAutomations)
+-- Upper-right Close ("X") button
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseButton"
+closeBtn.Size = UDim2.fromOffset(28, 28)
+closeBtn.Position = UDim2.new(1, -35, 0.5, -14)
+closeBtn.BackgroundColor3 = SCARLET
+closeBtn.BorderSizePixel = 0
+closeBtn.Text = "X"
+closeBtn.TextColor3 = TEXT_WHITE
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Parent = header
+addCorner(closeBtn, 6)
+closeBtn.MouseButton1Click:Connect(function()
+	setPanelVisible(false)
+end)
 
 -- Tab Bar
 local tabBar = Instance.new("Frame")
 tabBar.Name = "TabBar"
-tabBar.Size = UDim2.new(1, 0, 0, 36)
-tabBar.Position = UDim2.fromOffset(0, 40)
-tabBar.BackgroundColor3 = Color3.fromRGB(18, 18, 21)
+tabBar.Size = UDim2.new(1, -12, 0, 36)
+tabBar.Position = UDim2.fromOffset(6, 52)
+tabBar.BackgroundColor3 = BG_TABBAR
 tabBar.BorderSizePixel = 0
 tabBar.Parent = mainFrame
+addCorner(tabBar, 8)
 
 local tabPages = {}
 local tabButtons = {}
@@ -368,24 +406,25 @@ local tabButtons = {}
 local function createTabButton(name, index, total)
 	local widthScale = 1 / total
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(widthScale, -4, 1, -6)
-	btn.Position = UDim2.new((index - 1) * widthScale, 2, 0, 3)
-	btn.BackgroundColor3 = Color3.fromRGB(26, 26, 30)
+	btn.Size = UDim2.new(widthScale, -6, 1, -6)
+	btn.Position = UDim2.new((index - 1) * widthScale, 3, 0, 3)
+	btn.BackgroundColor3 = BG_BTN_OFF
 	btn.BorderSizePixel = 0
 	btn.Text = name
-	btn.TextColor3 = Color3.fromRGB(210, 210, 215)
+	btn.TextColor3 = TEXT_SOFT
 	btn.Font = Enum.Font.GothamBold
 	btn.TextSize = 13
 	btn.Parent = tabBar
+	addCorner(btn, 6)
 
 	local page = Instance.new("ScrollingFrame")
 	page.Name = name .. "Page"
-	page.Size = UDim2.new(1, -16, 1, -86)
-	page.Position = UDim2.fromOffset(8, 82)
+	page.Size = UDim2.new(1, -16, 1, -100)
+	page.Position = UDim2.fromOffset(8, 94)
 	page.BackgroundTransparency = 1
 	page.BorderSizePixel = 0
 	page.ScrollBarThickness = 6
-	page.ScrollBarImageColor3 = Color3.fromRGB(205, 32, 44)
+	page.ScrollBarImageColor3 = SCARLET
 	page.CanvasSize = UDim2.fromOffset(0, 520)
 	page.Visible = false
 	page.Parent = mainFrame
@@ -406,14 +445,13 @@ local function createTabButton(name, index, total)
 
 	tabPages[name] = page
 	tabButtons[name] = btn
-	table.insert(UIRefs.Pages, page)
 
 	btn.MouseButton1Click:Connect(function()
 		for tName, tPage in pairs(tabPages) do
 			local selected = (tName == name)
 			tPage.Visible = selected
-			tabButtons[tName].BackgroundColor3 = selected and Color3.fromRGB(205, 32, 44) or Color3.fromRGB(26, 26, 30)
-			tabButtons[tName].TextColor3 = Color3.fromRGB(255, 255, 255)
+			tabButtons[tName].BackgroundColor3 = selected and SCARLET or BG_BTN_OFF
+			tabButtons[tName].TextColor3 = TEXT_WHITE
 		end
 	end)
 
@@ -422,7 +460,7 @@ end
 
 local function addSectionHeader(parent, text, order)
 	local holder = Instance.new("Frame")
-	holder.Size = UDim2.new(1, -6, 0, 24)
+	holder.Size = UDim2.new(1, -8, 0, 24)
 	holder.BackgroundTransparency = 1
 	holder.LayoutOrder = order
 	holder.Parent = parent
@@ -430,37 +468,95 @@ local function addSectionHeader(parent, text, order)
 	local bar = Instance.new("Frame")
 	bar.Size = UDim2.fromOffset(4, 14)
 	bar.Position = UDim2.fromOffset(2, 5)
-	bar.BackgroundColor3 = Color3.fromRGB(215, 35, 48)
+	bar.BackgroundColor3 = SCARLET
 	bar.BorderSizePixel = 0
 	bar.Parent = holder
+	addCorner(bar, 2)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(1, -14, 1, 0)
 	lbl.Position = UDim2.fromOffset(12, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = text:upper()
-	lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	lbl.TextColor3 = TEXT_WHITE
 	lbl.Font = Enum.Font.GothamBold
 	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
 	lbl.Parent = holder
 end
 
-local function addToggleRow(parent, labelText, stateKey, order)
+-- Formats AUTO rows as: Feature Name - Key - ON/OFF
+local function addAutoFeatureRow(parent, stateKey, order)
+	local meta = AutoFeatureMeta[stateKey]
+
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -6, 0, 38)
-	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
+	row.Size = UDim2.new(1, -8, 0, 38)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
 	row.BorderSizePixel = 1
 	row.LayoutOrder = order
 	row.Parent = parent
+	addCorner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.62, -10, 1, 0)
+	lbl.Position = UDim2.fromOffset(10, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = meta.label
+	lbl.TextColor3 = TEXT_WHITE
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Parent = row
+
+	local keyLbl = Instance.new("TextLabel")
+	keyLbl.Size = UDim2.fromOffset(74, 24)
+	keyLbl.Position = UDim2.new(1, -172, 0.5, -12)
+	keyLbl.BackgroundColor3 = BG_INPUT
+	keyLbl.BorderColor3 = BORDER_SUBTLE
+	keyLbl.BorderSizePixel = 1
+	keyLbl.Text = meta.keyLabel
+	keyLbl.TextColor3 = TEXT_SOFT
+	keyLbl.Font = Enum.Font.GothamBold
+	keyLbl.TextSize = 11
+	keyLbl.Parent = row
+	addCorner(keyLbl, 5)
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.fromOffset(78, 26)
+	btn.Position = UDim2.new(1, -88, 0.5, -13)
+	btn.BackgroundColor3 = BG_BTN_OFF
+	btn.BorderSizePixel = 0
+	btn.Text = "OFF"
+	btn.TextColor3 = TEXT_WHITE
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 11
+	btn.Parent = row
+	addCorner(btn, 5)
+
+	UIRefs.ToggleButtons[stateKey] = btn
+	btn.MouseButton1Click:Connect(function()
+		onStateToggled(stateKey, not State[stateKey])
+	end)
+end
+
+local function addToggleRow(parent, labelText, stateKey, order)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 38)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = order
+	row.Parent = parent
+	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(0.72, -10, 1, 0)
 	lbl.Position = UDim2.fromOffset(10, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = labelText
-	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
+	lbl.TextColor3 = TEXT_WHITE
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -470,13 +566,14 @@ local function addToggleRow(parent, labelText, stateKey, order)
 	local btn = Instance.new("TextButton")
 	btn.Size = UDim2.fromOffset(78, 26)
 	btn.Position = UDim2.new(1, -88, 0.5, -13)
-	btn.BackgroundColor3 = Color3.fromRGB(34, 34, 38)
+	btn.BackgroundColor3 = BG_BTN_OFF
 	btn.BorderSizePixel = 0
 	btn.Text = "OFF"
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.TextColor3 = TEXT_WHITE
 	btn.Font = Enum.Font.GothamBold
 	btn.TextSize = 11
 	btn.Parent = row
+	addCorner(btn, 5)
 
 	UIRefs.ToggleButtons[stateKey] = btn
 	btn.MouseButton1Click:Connect(function()
@@ -486,19 +583,20 @@ end
 
 local function addStepperRow(parent, labelText, getDisplayFn, onStepFn, order)
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -6, 0, 38)
-	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
+	row.Size = UDim2.new(1, -8, 0, 38)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
 	row.BorderSizePixel = 1
 	row.LayoutOrder = order
 	row.Parent = parent
+	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(0.55, -10, 1, 0)
 	lbl.Position = UDim2.fromOffset(10, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = labelText
-	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
+	lbl.TextColor3 = TEXT_WHITE
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -507,36 +605,39 @@ local function addStepperRow(parent, labelText, getDisplayFn, onStepFn, order)
 	local minusBtn = Instance.new("TextButton")
 	minusBtn.Size = UDim2.fromOffset(30, 26)
 	minusBtn.Position = UDim2.new(1, -158, 0.5, -13)
-	minusBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
+	minusBtn.BackgroundColor3 = BG_BTN_OFF
 	minusBtn.BorderSizePixel = 0
 	minusBtn.Text = "-"
-	minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	minusBtn.TextColor3 = TEXT_WHITE
 	minusBtn.Font = Enum.Font.GothamBold
 	minusBtn.TextSize = 14
 	minusBtn.Parent = row
+	addCorner(minusBtn, 5)
 
 	local valLbl = Instance.new("TextLabel")
 	valLbl.Size = UDim2.fromOffset(86, 26)
 	valLbl.Position = UDim2.new(1, -124, 0.5, -13)
-	valLbl.BackgroundColor3 = Color3.fromRGB(16, 16, 19)
-	valLbl.BorderColor3 = Color3.fromRGB(60, 60, 68)
+	valLbl.BackgroundColor3 = BG_INPUT
+	valLbl.BorderColor3 = BORDER_SUBTLE
 	valLbl.BorderSizePixel = 1
 	valLbl.Text = getDisplayFn()
-	valLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	valLbl.TextColor3 = TEXT_WHITE
 	valLbl.Font = Enum.Font.GothamBold
 	valLbl.TextSize = 11
 	valLbl.Parent = row
+	addCorner(valLbl, 5)
 
 	local plusBtn = Instance.new("TextButton")
 	plusBtn.Size = UDim2.fromOffset(30, 26)
 	plusBtn.Position = UDim2.new(1, -34, 0.5, -13)
-	plusBtn.BackgroundColor3 = Color3.fromRGB(205, 32, 44)
+	plusBtn.BackgroundColor3 = SCARLET
 	plusBtn.BorderSizePixel = 0
 	plusBtn.Text = "+"
-	plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plusBtn.TextColor3 = TEXT_WHITE
 	plusBtn.Font = Enum.Font.GothamBold
 	plusBtn.TextSize = 14
 	plusBtn.Parent = row
+	addCorner(plusBtn, 5)
 
 	minusBtn.MouseButton1Click:Connect(function()
 		onStepFn(-1)
@@ -549,6 +650,96 @@ local function addStepperRow(parent, labelText, getDisplayFn, onStepFn, order)
 	end)
 end
 
+-- Row with "-" button, typeable TextBox, and "+" button
+local function addEditableNumberRow(parent, labelText, getValueFn, setValueFn, stepAmount, minVal, maxVal, formatTextFn, parseInputFn, order)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 38)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = order
+	row.Parent = parent
+	addCorner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.54, -10, 1, 0)
+	lbl.Position = UDim2.fromOffset(10, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = TEXT_WHITE
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local minusBtn = Instance.new("TextButton")
+	minusBtn.Size = UDim2.fromOffset(30, 26)
+	minusBtn.Position = UDim2.new(1, -162, 0.5, -13)
+	minusBtn.BackgroundColor3 = BG_BTN_OFF
+	minusBtn.BorderSizePixel = 0
+	minusBtn.Text = "-"
+	minusBtn.TextColor3 = TEXT_WHITE
+	minusBtn.Font = Enum.Font.GothamBold
+	minusBtn.TextSize = 14
+	minusBtn.Parent = row
+	addCorner(minusBtn, 5)
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(90, 26)
+	box.Position = UDim2.new(1, -128, 0.5, -13)
+	box.BackgroundColor3 = BG_INPUT
+	box.BorderColor3 = BORDER_SUBTLE
+	box.BorderSizePixel = 1
+	box.ClearTextOnFocus = false
+	box.Text = formatTextFn(getValueFn())
+	box.TextColor3 = TEXT_WHITE
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 11
+	box.Parent = row
+	addCorner(box, 5)
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Size = UDim2.fromOffset(30, 26)
+	plusBtn.Position = UDim2.new(1, -34, 0.5, -13)
+	plusBtn.BackgroundColor3 = SCARLET
+	plusBtn.BorderSizePixel = 0
+	plusBtn.Text = "+"
+	plusBtn.TextColor3 = TEXT_WHITE
+	plusBtn.Font = Enum.Font.GothamBold
+	plusBtn.TextSize = 14
+	plusBtn.Parent = row
+	addCorner(plusBtn, 5)
+
+	local function syncBox()
+		box.Text = formatTextFn(getValueFn())
+	end
+
+	local function applyClamped(num)
+		local clamped = math.clamp(num, minVal, maxVal)
+		setValueFn(clamped)
+		syncBox()
+	end
+
+	minusBtn.MouseButton1Click:Connect(function()
+		applyClamped(getValueFn() - stepAmount)
+	end)
+
+	plusBtn.MouseButton1Click:Connect(function()
+		applyClamped(getValueFn() + stepAmount)
+	end)
+
+	box.FocusLost:Connect(function()
+		local parsed = parseInputFn(box.Text)
+		if parsed then
+			applyClamped(parsed)
+		else
+			syncBox()
+		end
+	end)
+
+	table.insert(UIRefs.NumberSyncFns, syncBox)
+end
+
 local autoPage = createTabButton("AUTO", 1, 3)
 local npcPage = createTabButton("NPC", 2, 3)
 local settingsPage = createTabButton("Settings", 3, 3)
@@ -557,19 +748,19 @@ local settingsPage = createTabButton("Settings", 3, 3)
 -- TAB 1: AUTO
 -- ==========================================
 addSectionHeader(autoPage, "Movements", 1)
-addToggleRow(autoPage, "Move", "AutoMove", 2)
-addToggleRow(autoPage, "Jump", "AutoJump", 3)
-addToggleRow(autoPage, "Forward", "AutoForward", 4)
-addToggleRow(autoPage, "Dash", "AutoDash", 5)
+addAutoFeatureRow(autoPage, "AutoMove", 2)
+addAutoFeatureRow(autoPage, "AutoJump", 3)
+addAutoFeatureRow(autoPage, "AutoForward", 4)
+addAutoFeatureRow(autoPage, "AutoDash", 5)
 
 addSectionHeader(autoPage, "Combat", 6)
-addToggleRow(autoPage, "Orb", "AutoOrb", 7)
-addToggleRow(autoPage, "Bullet Punch", "AutoBulletPunch", 8)
-addToggleRow(autoPage, "Soul Attack", "AutoSoulAttack", 9)
+addAutoFeatureRow(autoPage, "AutoOrb", 7)
+addAutoFeatureRow(autoPage, "AutoBulletPunch", 8)
+addAutoFeatureRow(autoPage, "AutoSoulAttack", 9)
 
 addSectionHeader(autoPage, "Toggles", 10)
-addToggleRow(autoPage, "Walk/Run", "WalkRun", 11)
-addToggleRow(autoPage, "Aura On/Off", "AuraToggle", 12)
+addAutoFeatureRow(autoPage, "WalkRun", 11)
+addAutoFeatureRow(autoPage, "AuraToggle", 12)
 
 -- ==========================================
 -- TAB 2: NPC
@@ -610,30 +801,42 @@ end, 7)
 -- ==========================================
 addSectionHeader(settingsPage, "Settings", 1)
 
-addStepperRow(settingsPage, "Move Hold", function()
-	return string.format("%.2fs", State.MoveHold)
-end, function(dir)
-	State.MoveHold = math.clamp(State.MoveHold + (dir * 0.05), 0.05, 2.00)
-end, 2)
+addEditableNumberRow(
+	settingsPage,
+	"Move Hold",
+	function() return State.MoveHold end,
+	function(v) State.MoveHold = tonumber(string.format("%.2f", v)) or v end,
+	0.05,
+	0.05,
+	3.00,
+	function(v) return string.format("%.2fs", v) end,
+	function(txt)
+		local cleaned = txt:gsub("s", ""):gsub("^%s+", ""):gsub("%s+$", "")
+		return tonumber(cleaned)
+	end,
+	2
+)
 
 addToggleRow(settingsPage, "Full Bright", "FullBright", 3)
 addToggleRow(settingsPage, "Night Mode", "NightMode", 4)
 
+-- UI Toggle key selector row
 do
 	local row = Instance.new("Frame")
-	row.Size = UDim2.new(1, -6, 0, 38)
-	row.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
-	row.BorderColor3 = Color3.fromRGB(45, 45, 52)
+	row.Size = UDim2.new(1, -8, 0, 38)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
 	row.BorderSizePixel = 1
 	row.LayoutOrder = 5
 	row.Parent = settingsPage
+	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
 	lbl.Size = UDim2.new(0.55, -10, 1, 0)
 	lbl.Position = UDim2.fromOffset(10, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = "UI Toggle"
-	lbl.TextColor3 = Color3.fromRGB(245, 245, 248)
+	lbl.TextColor3 = TEXT_WHITE
 	lbl.Font = Enum.Font.GothamMedium
 	lbl.TextSize = 12
 	lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -642,13 +845,14 @@ do
 	local keyBtn = Instance.new("TextButton")
 	keyBtn.Size = UDim2.fromOffset(130, 26)
 	keyBtn.Position = UDim2.new(1, -140, 0.5, -13)
-	keyBtn.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
+	keyBtn.BackgroundColor3 = BG_BTN_OFF
 	keyBtn.BorderSizePixel = 0
 	keyBtn.Text = "Key: " .. State.UiToggleKey.Name
-	keyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	keyBtn.TextColor3 = TEXT_WHITE
 	keyBtn.Font = Enum.Font.GothamBold
 	keyBtn.TextSize = 11
 	keyBtn.Parent = row
+	addCorner(keyBtn, 5)
 
 	UIRefs.KeybindButtons["UiToggle"] = keyBtn
 	keyBtn.MouseButton1Click:Connect(function()
@@ -657,64 +861,109 @@ do
 	end)
 end
 
-addStepperRow(settingsPage, "Panel Transparency", function()
-	return tostring(math.round(State.Transparency * 100)) .. "%"
-end, function(dir)
-	State.Transparency = math.clamp(State.Transparency + (dir * 0.05), 0, 0.80)
-	refreshAllVisuals()
-end, 6)
+addEditableNumberRow(
+	settingsPage,
+	"Panel Transparency",
+	function() return math.round(State.Transparency * 100) end,
+	function(v)
+		State.Transparency = math.clamp(v / 100, 0, 0.80)
+		refreshAllVisuals()
+	end,
+	5,
+	0,
+	80,
+	function(v) return tostring(math.round(v)) .. "%" end,
+	function(txt)
+		local cleaned = txt:gsub("%%", ""):gsub("^%s+", ""):gsub("%s+$", "")
+		return tonumber(cleaned)
+	end,
+	6
+)
 
--- Initial tab selection
+-- STOP ALL button inside Settings tab
+do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 40)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = 7
+	row.Parent = settingsPage
+	addCorner(row, 6)
+
+	local stopBtn = Instance.new("TextButton")
+	stopBtn.Size = UDim2.new(1, -16, 0, 28)
+	stopBtn.Position = UDim2.fromOffset(8, 6)
+	stopBtn.BackgroundColor3 = SCARLET
+	stopBtn.BorderSizePixel = 0
+	stopBtn.Text = "STOP ALL"
+	stopBtn.TextColor3 = TEXT_WHITE
+	stopBtn.Font = Enum.Font.GothamBold
+	stopBtn.TextSize = 12
+	stopBtn.Parent = row
+	addCorner(stopBtn, 6)
+	stopBtn.MouseButton1Click:Connect(stopAllAutomations)
+end
+
+-- Default to AUTO tab
 autoPage.Visible = true
-tabButtons["AUTO"].BackgroundColor3 = Color3.fromRGB(205, 32, 44)
-tabButtons["AUTO"].TextColor3 = Color3.fromRGB(255, 255, 255)
+tabButtons["AUTO"].BackgroundColor3 = SCARLET
+tabButtons["AUTO"].TextColor3 = TEXT_WHITE
 refreshAllVisuals()
 
 -- ==========================================
--- UI TOGGLE KEY LISTENER
+-- HOTKEYS (UI Toggle + F1-F7)
 -- ==========================================
 UserInputService.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.Keyboard then
-		if State.ListeningForUiKey then
-			if input.KeyCode ~= Enum.KeyCode.Unknown then
-				State.UiToggleKey = input.KeyCode
-			end
-			State.ListeningForUiKey = false
-			refreshAllVisuals()
-			return
-		end
+	if input.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
 
-		if input.KeyCode == State.UiToggleKey then
-			State.Visible = not State.Visible
-			mainFrame.Visible = State.Visible
+	if State.ListeningForUiKey then
+		if input.KeyCode ~= Enum.KeyCode.Unknown then
+			State.UiToggleKey = input.KeyCode
+		end
+		State.ListeningForUiKey = false
+		refreshAllVisuals()
+		return
+	end
+
+	if input.KeyCode == State.UiToggleKey then
+		setPanelVisible(not State.Visible)
+		return
+	end
+
+	for stateKey, meta in pairs(AutoFeatureMeta) do
+		if meta.toggleKey and input.KeyCode == meta.toggleKey then
+			onStateToggled(stateKey, not State[stateKey])
+			return
 		end
 	end
 end)
 
 -- ==========================================
--- INDEPENDENT LOOPS
+-- INDEPENDENT EXECUTION LOOPS
 -- ==========================================
--- 1. Directional movement loop
 task.spawn(function()
 	local idx = 1
 	while true do
 		if State.AutoMove then
-			local keyCode = InternalKeys.MoveSequence[idx]
-			idx = (idx % #InternalKeys.MoveSequence) + 1
+			local seq = AutoFeatureMeta.AutoMove.actionKeys
+			local keyCode = seq[idx]
+			idx = (idx % #seq) + 1
 			holdKey(keyCode, State.MoveHold)
 		elseif State.AutoForward then
-			holdKey(InternalKeys.Forward, State.MoveHold)
+			holdKey(AutoFeatureMeta.AutoForward.actionKey, State.MoveHold)
 		else
 			task.wait(0.05)
 		end
 	end
 end)
 
--- 2. Jump loop
 task.spawn(function()
 	while true do
 		if State.AutoJump then
-			tapKey(InternalKeys.Jump, 0.03)
+			tapKey(AutoFeatureMeta.AutoJump.actionKey, 0.03)
 			task.wait(0.15)
 		else
 			task.wait(0.05)
@@ -722,11 +971,10 @@ task.spawn(function()
 	end
 end)
 
--- 3. Dash loop
 task.spawn(function()
 	while true do
 		if State.AutoDash then
-			tapKey(InternalKeys.Dash, 0.03)
+			tapKey(AutoFeatureMeta.AutoDash.actionKey, 0.03)
 			task.wait(0.15)
 		else
 			task.wait(0.05)
@@ -734,11 +982,10 @@ task.spawn(function()
 	end
 end)
 
--- 4. Combat loops (independent so toggling one never stalls another)
 task.spawn(function()
 	while true do
 		if State.AutoOrb then
-			tapKey(InternalKeys.Orb, 0.03)
+			tapKey(AutoFeatureMeta.AutoOrb.actionKey, 0.03)
 			task.wait(0.08)
 		else
 			task.wait(0.05)
@@ -749,7 +996,7 @@ end)
 task.spawn(function()
 	while true do
 		if State.AutoBulletPunch then
-			tapKey(InternalKeys.BulletPunch, 0.03)
+			tapKey(AutoFeatureMeta.AutoBulletPunch.actionKey, 0.03)
 			task.wait(0.08)
 		else
 			task.wait(0.05)
@@ -760,7 +1007,7 @@ end)
 task.spawn(function()
 	while true do
 		if State.AutoSoulAttack then
-			tapKey(InternalKeys.SoulAttack, 0.03)
+			tapKey(AutoFeatureMeta.AutoSoulAttack.actionKey, 0.03)
 			task.wait(0.08)
 		else
 			task.wait(0.05)
@@ -768,7 +1015,6 @@ task.spawn(function()
 	end
 end)
 
--- 5. NPC resolution-scaled scanner loop
 task.spawn(function()
 	local lastTrigger = 0
 	while true do
