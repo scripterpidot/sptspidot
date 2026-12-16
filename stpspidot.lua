@@ -206,10 +206,6 @@ local function onStateToggled(stateKey, value)
 		task.spawn(function()
 			tapKey(AutoFeatureMeta.WalkRun.actionKey, 0.03)
 		end)
-	elseif stateKey == "AuraToggle" then
-		task.spawn(function()
-			tapKey(AutoFeatureMeta.AuraToggle.actionKey, 0.03)
-		end)
 	end
 
 	refreshAllVisuals()
@@ -223,6 +219,7 @@ local function stopAllAutomations()
 	State.AutoOrb = false
 	State.AutoBulletPunch = false
 	State.AutoSoulAttack = false
+	State.AuraToggle = false
 	refreshAllVisuals()
 end
 
@@ -809,6 +806,17 @@ task.spawn(function()
 		if State.AutoSoulAttack then
 			tapKey(AutoFeatureMeta.AutoSoulAttack.actionKey, 0.03)
 			task.wait(0.08)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		if State.AuraToggle then
+			tapKey(AutoFeatureMeta.AuraToggle.actionKey, 0.03)
+			task.wait(0.25)
 		else
 			task.wait(0.05)
 		end
