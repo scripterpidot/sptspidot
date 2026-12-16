@@ -10,6 +10,8 @@ pcall(function()
 	VirtualInputManager = game:GetService("VirtualInputManager")
 end)
 
+local CopyToClipboard = setclipboard or toclipboard or set_clipboard or nil
+
 local LocalPlayer = Players.LocalPlayer
 
 local SCARLET = Color3.fromRGB(255, 36, 0) -- #FF2400
@@ -22,6 +24,31 @@ local BG_INPUT = Color3.fromRGB(16, 16, 19)
 local BORDER_SUBTLE = Color3.fromRGB(48, 48, 56)
 local TEXT_WHITE = Color3.fromRGB(255, 255, 255)
 local TEXT_SOFT = Color3.fromRGB(215, 215, 220)
+
+local TICK_SECONDS = 0.72
+local WIKI_CALC_URL = "https://superpowertrainingsimulator.wiki/calculator"
+
+local STAT_LIST = {
+	"Fist Strength",
+	"Body Toughness",
+	"Movement Speed",
+	"Jump Force",
+	"Psychic Power",
+}
+
+local SUFFIX_MULTIPLIERS = {
+	k = 1e3,
+	m = 1e6,
+	b = 1e9,
+	t = 1e12,
+	qa = 1e15,
+	qi = 1e18,
+	sx = 1e21,
+	sp = 1e24,
+	oc = 1e27,
+	no = 1e30,
+	dc = 1e33,
+}
 
 -- Clean up any previous GUI instance
 do
@@ -55,6 +82,12 @@ local State = {
 	-- AUTO > Toggles
 	WalkRun = false,
 	AuraToggle = false,
+
+	-- Calculator (Quick Mode)
+	CalcStatIndex = 1,
+	CalcGainRaw = "1M",
+	CalcCurrentRaw = "0",
+	CalcTargetRaw = "1M",
 
 	-- Settings & Visuals
 	MoveHold = 0.10,
@@ -91,10 +124,11 @@ local UIRefs = {
 	SkinnableFrames = {},
 	NumberSyncFns = {},
 	MainFrame = nil,
+	CalcUpdateFn = nil,
 }
 
 -- ==========================================
--- STYLE & INPUT HELPERS
+-- STYLE, INPUT & STAT PARSING HELPERS
 -- ==========================================
 local function addCorner(instance, radius)
 	local corner = Instance.new("UICorner")
@@ -129,6 +163,108 @@ local function holdKey(keyCode, duration)
 	sendKeyDown(keyCode)
 	task.wait(duration)
 	sendKeyUp(keyCode)
+end
+
+local function parseStatNumber(raw)
+	if type(raw) ~= "string" then
+		return nil
+	end
+	local cleaned = raw:gsub(",", ""):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+	if cleaned == "" then
+		return nil
+	end
+
+	local numPart, suffixPart = cleaned:match("^([+-]?%d*%.?%d+)([a-z]*)$")
+	if not numPart then
+		return nil
+	end
+
+	local baseVal = tonumber(numPart)
+	if not baseVal then
+		return nil
+	end
+
+	if suffixPart == "" then
+		return baseVal
+	end
+
+	local mult = SUFFIX_MULTIPLIERS[suffixPart]
+	if not mult then
+		return nil
+	end
+
+	return baseVal * mult
+end
+
+local function formatCompactStat(val)
+	if type(val) ~= "number" or val ~= val then
+		return "0"
+	end
+	if val == math.huge then
+		return "INF"
+	end
+
+	local absVal = math.abs(val)
+	local ordered = {
+		{ 1e33, "Dc" },
+		{ 1e30, "No" },
+		{ 1e27, "Oc" },
+		{ 1e24, "Sp" },
+		{ 1e21, "Sx" },
+		{ 1e18, "Qi" },
+		{ 1e15, "Qa" },
+		{ 1e12, "T" },
+		{ 1e9, "B" },
+		{ 1e6, "M" },
+		{ 1e3, "K" },
+	}
+
+	for _, item in ipairs(ordered) do
+		if absVal >= item[1] then
+			return string.format("%.2f%s", val / item[1], item[2])
+		end
+	end
+
+	if absVal >= 100 then
+		return string.format("%.0f", val)
+	elseif absVal >= 1 then
+		return string.format("%.2f", val)
+	else
+		return string.format("%.2f", val)
+	end
+end
+
+local function formatDurationShort(totalSeconds)
+	if totalSeconds <= 0 then
+		return "< 1s"
+	end
+	if totalSeconds < 1 then
+		return "< 1s"
+	end
+
+	local secs = math.floor(totalSeconds)
+	local days = math.floor(secs / 86400)
+	secs = secs % 86400
+	local hours = math.floor(secs / 3600)
+	secs = secs % 3600
+	local mins = math.floor(secs / 60)
+	secs = secs % 60
+
+	local parts = {}
+	if days > 0 then
+		table.insert(parts, days .. "d")
+	end
+	if hours > 0 then
+		table.insert(parts, hours .. "h")
+	end
+	if mins > 0 then
+		table.insert(parts, mins .. "m")
+	end
+	if secs > 0 or #parts == 0 then
+		table.insert(parts, secs .. "s")
+	end
+
+	return table.concat(parts, " ")
 end
 
 -- ==========================================
@@ -182,6 +318,10 @@ local function refreshAllVisuals()
 	for _, syncFn in ipairs(UIRefs.NumberSyncFns) do
 		pcall(syncFn)
 	end
+
+	if UIRefs.CalcUpdateFn then
+		pcall(UIRefs.CalcUpdateFn)
+	end
 end
 
 local function setPanelVisible(vis)
@@ -227,7 +367,7 @@ local function stopAllAutomations()
 end
 
 -- ==========================================
--- BUILD GUI (450x300, Rounded, Scarlet #FF2400)
+-- BUILD GUI (520x360, Rounded, Scarlet #FF2400)
 -- ==========================================
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "EnhancedMacroSptsGui"
@@ -237,8 +377,8 @@ screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
 
 local mainFrame = Instance.new("Frame")
 mainFrame.Name = "MainPanel"
-mainFrame.Size = UDim2.fromOffset(450, 300)
-mainFrame.Position = UDim2.new(0.5, -225, 0.5, -150)
+mainFrame.Size = UDim2.fromOffset(520, 360)
+mainFrame.Position = UDim2.new(0.5, -260, 0.5, -180)
 mainFrame.BackgroundColor3 = BG_MAIN
 mainFrame.BorderColor3 = SCARLET
 mainFrame.BorderSizePixel = 2
@@ -295,7 +435,7 @@ closeBtn.MouseButton1Click:Connect(function()
 	setPanelVisible(false)
 end)
 
--- Tab Bar (2 tabs: AUTO and Settings)
+-- Tab Bar (3 tabs: AUTO, Calculator, Settings)
 local tabBar = Instance.new("Frame")
 tabBar.Name = "TabBar"
 tabBar.Size = UDim2.new(1, -12, 0, 32)
@@ -403,7 +543,7 @@ local function addAutoFeatureRow(parent, stateKey, order)
 	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(0.56, -8, 1, 0)
+	lbl.Size = UDim2.new(0.58, -8, 1, 0)
 	lbl.Position = UDim2.fromOffset(8, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = meta.label
@@ -415,8 +555,8 @@ local function addAutoFeatureRow(parent, stateKey, order)
 	lbl.Parent = row
 
 	local keyLbl = Instance.new("TextLabel")
-	keyLbl.Size = UDim2.fromOffset(62, 22)
-	keyLbl.Position = UDim2.new(1, -142, 0.5, -11)
+	keyLbl.Size = UDim2.fromOffset(66, 22)
+	keyLbl.Position = UDim2.new(1, -148, 0.5, -11)
 	keyLbl.BackgroundColor3 = BG_INPUT
 	keyLbl.BorderColor3 = BORDER_SUBTLE
 	keyLbl.BorderSizePixel = 1
@@ -428,8 +568,8 @@ local function addAutoFeatureRow(parent, stateKey, order)
 	addCorner(keyLbl, 5)
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(68, 24)
-	btn.Position = UDim2.new(1, -74, 0.5, -12)
+	btn.Size = UDim2.fromOffset(72, 24)
+	btn.Position = UDim2.new(1, -78, 0.5, -12)
 	btn.BackgroundColor3 = BG_BTN_OFF
 	btn.BorderSizePixel = 0
 	btn.Text = "OFF"
@@ -456,7 +596,7 @@ local function addToggleRow(parent, labelText, stateKey, order)
 	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(0.70, -8, 1, 0)
+	lbl.Size = UDim2.new(0.72, -8, 1, 0)
 	lbl.Position = UDim2.fromOffset(8, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = labelText
@@ -468,8 +608,8 @@ local function addToggleRow(parent, labelText, stateKey, order)
 	lbl.Parent = row
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(68, 24)
-	btn.Position = UDim2.new(1, -74, 0.5, -12)
+	btn.Size = UDim2.fromOffset(72, 24)
+	btn.Position = UDim2.new(1, -78, 0.5, -12)
 	btn.BackgroundColor3 = BG_BTN_OFF
 	btn.BorderSizePixel = 0
 	btn.Text = "OFF"
@@ -496,7 +636,7 @@ local function addEditableNumberRow(parent, labelText, getValueFn, setValueFn, s
 	addCorner(row, 6)
 
 	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(0.48, -8, 1, 0)
+	lbl.Size = UDim2.new(0.52, -8, 1, 0)
 	lbl.Position = UDim2.fromOffset(8, 0)
 	lbl.BackgroundTransparency = 1
 	lbl.Text = labelText
@@ -509,7 +649,7 @@ local function addEditableNumberRow(parent, labelText, getValueFn, setValueFn, s
 
 	local minusBtn = Instance.new("TextButton")
 	minusBtn.Size = UDim2.fromOffset(26, 24)
-	minusBtn.Position = UDim2.new(1, -138, 0.5, -12)
+	minusBtn.Position = UDim2.new(1, -142, 0.5, -12)
 	minusBtn.BackgroundColor3 = BG_BTN_OFF
 	minusBtn.BorderSizePixel = 0
 	minusBtn.Text = "-"
@@ -520,8 +660,8 @@ local function addEditableNumberRow(parent, labelText, getValueFn, setValueFn, s
 	addCorner(minusBtn, 5)
 
 	local box = Instance.new("TextBox")
-	box.Size = UDim2.fromOffset(76, 24)
-	box.Position = UDim2.new(1, -108, 0.5, -12)
+	box.Size = UDim2.fromOffset(80, 24)
+	box.Position = UDim2.new(1, -112, 0.5, -12)
 	box.BackgroundColor3 = BG_INPUT
 	box.BorderColor3 = BORDER_SUBTLE
 	box.BorderSizePixel = 1
@@ -575,8 +715,57 @@ local function addEditableNumberRow(parent, labelText, getValueFn, setValueFn, s
 	table.insert(UIRefs.NumberSyncFns, syncBox)
 end
 
-local autoPage = createTabButton("AUTO", 1, 2)
-local settingsPage = createTabButton("Settings", 2, 2)
+local function addCalcInputRow(parent, labelText, initialText, placeholderText, onChangedFn, order)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 34)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = order
+	row.Parent = parent
+	addCorner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.54, -8, 1, 0)
+	lbl.Position = UDim2.fromOffset(8, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = TEXT_WHITE
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Parent = row
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.new(0.44, -8, 0, 24)
+	box.Position = UDim2.new(0.55, 0, 0.5, -12)
+	box.BackgroundColor3 = BG_INPUT
+	box.BorderColor3 = BORDER_SUBTLE
+	box.BorderSizePixel = 1
+	box.ClearTextOnFocus = false
+	box.PlaceholderText = placeholderText or ""
+	box.PlaceholderColor3 = TEXT_SOFT
+	box.Text = initialText
+	box.TextColor3 = TEXT_WHITE
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 11
+	box.Parent = row
+	addCorner(box, 5)
+
+	box.FocusLost:Connect(function()
+		onChangedFn(box.Text)
+		if UIRefs.CalcUpdateFn then
+			pcall(UIRefs.CalcUpdateFn)
+		end
+	end)
+
+	return box
+end
+
+local autoPage = createTabButton("AUTO", 1, 3)
+local calcPage = createTabButton("Calculator", 2, 3)
+local settingsPage = createTabButton("Settings", 3, 3)
 
 -- ==========================================
 -- TAB 1: AUTO
@@ -598,7 +787,194 @@ addAutoFeatureRow(autoPage, "WalkRun", 12)
 addAutoFeatureRow(autoPage, "AuraToggle", 13)
 
 -- ==========================================
--- TAB 2: Settings
+-- TAB 2: Calculator (Quick Mode + Per Minute)
+-- ==========================================
+addSectionHeader(calcPage, "Quick Mode Stat Calculator", 1)
+
+-- Stat selector row
+local statSelectorBtn = nil
+do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 34)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = 2
+	row.Parent = calcPage
+	addCorner(row, 6)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.45, -8, 1, 0)
+	lbl.Position = UDim2.fromOffset(8, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = "Stat"
+	lbl.TextColor3 = TEXT_WHITE
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	statSelectorBtn = Instance.new("TextButton")
+	statSelectorBtn.Size = UDim2.new(0.52, -8, 0, 24)
+	statSelectorBtn.Position = UDim2.new(0.47, 0, 0.5, -12)
+	statSelectorBtn.BackgroundColor3 = BG_BTN_OFF
+	statSelectorBtn.BorderSizePixel = 0
+	statSelectorBtn.Text = STAT_LIST[State.CalcStatIndex] .. " >"
+	statSelectorBtn.TextColor3 = TEXT_WHITE
+	statSelectorBtn.Font = Enum.Font.GothamBold
+	statSelectorBtn.TextSize = 11
+	statSelectorBtn.Parent = row
+	addCorner(statSelectorBtn, 5)
+
+	statSelectorBtn.MouseButton1Click:Connect(function()
+		State.CalcStatIndex = (State.CalcStatIndex % #STAT_LIST) + 1
+		if UIRefs.CalcUpdateFn then
+			pcall(UIRefs.CalcUpdateFn)
+		end
+	end)
+end
+
+addCalcInputRow(
+	calcPage,
+	"Gain per tick (with presence)",
+	State.CalcGainRaw,
+	"e.g. 1M, 250K",
+	function(txt)
+		State.CalcGainRaw = txt
+	end,
+	3
+)
+
+addCalcInputRow(
+	calcPage,
+	"Current stat",
+	State.CalcCurrentRaw,
+	"0",
+	function(txt)
+		State.CalcCurrentRaw = txt
+	end,
+	4
+)
+
+addCalcInputRow(
+	calcPage,
+	"Target stat",
+	State.CalcTargetRaw,
+	"e.g. 1M, 10Qa",
+	function(txt)
+		State.CalcTargetRaw = txt
+	end,
+	5
+)
+
+-- Output card
+local calcResultLabel = nil
+do
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, -8, 0, 96)
+	card.BackgroundColor3 = BG_ROW
+	card.BorderColor3 = SCARLET
+	card.BorderSizePixel = 1
+	card.LayoutOrder = 6
+	card.Parent = calcPage
+	addCorner(card, 6)
+
+	calcResultLabel = Instance.new("TextLabel")
+	calcResultLabel.Size = UDim2.new(1, -16, 1, -10)
+	calcResultLabel.Position = UDim2.fromOffset(8, 5)
+	calcResultLabel.BackgroundTransparency = 1
+	calcResultLabel.Text = "Calculating..."
+	calcResultLabel.TextColor3 = TEXT_WHITE
+	calcResultLabel.Font = Enum.Font.GothamMedium
+	calcResultLabel.TextSize = 11
+	calcResultLabel.TextWrapped = true
+	calcResultLabel.TextXAlignment = Enum.TextXAlignment.Left
+	calcResultLabel.TextYAlignment = Enum.TextYAlignment.Top
+	calcResultLabel.Parent = card
+end
+
+-- Copy Wiki Link button
+do
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -8, 0, 36)
+	row.BackgroundColor3 = BG_ROW
+	row.BorderColor3 = BORDER_SUBTLE
+	row.BorderSizePixel = 1
+	row.LayoutOrder = 7
+	row.Parent = calcPage
+	addCorner(row, 6)
+
+	local copyBtn = Instance.new("TextButton")
+	copyBtn.Size = UDim2.new(1, -14, 0, 24)
+	copyBtn.Position = UDim2.fromOffset(7, 6)
+	copyBtn.BackgroundColor3 = SCARLET
+	copyBtn.BorderSizePixel = 0
+	copyBtn.Text = "Copy Wiki Link (superpowertrainingsimulator.wiki)"
+	copyBtn.TextColor3 = TEXT_WHITE
+	copyBtn.Font = Enum.Font.GothamBold
+	copyBtn.TextSize = 11
+	copyBtn.Parent = row
+	addCorner(copyBtn, 6)
+
+	copyBtn.MouseButton1Click:Connect(function()
+		if CopyToClipboard then
+			pcall(function()
+				CopyToClipboard(WIKI_CALC_URL)
+			end)
+			copyBtn.Text = "Copied! Paste link in your browser tab"
+		else
+			copyBtn.Text = "Clipboard unsupported: superpowertrainingsimulator.wiki/calculator"
+		end
+		task.delay(2, function()
+			if copyBtn then
+				copyBtn.Text = "Copy Wiki Link (superpowertrainingsimulator.wiki)"
+			end
+		end)
+	end)
+end
+
+UIRefs.CalcUpdateFn = function()
+	local statName = STAT_LIST[State.CalcStatIndex] or "Fist Strength"
+	if statSelectorBtn then
+		statSelectorBtn.Text = statName .. " >"
+	end
+
+	local gainPerTick = parseStatNumber(State.CalcGainRaw)
+	local currentStat = parseStatNumber(State.CalcCurrentRaw) or 0
+	local targetStat = parseStatNumber(State.CalcTargetRaw) or 0
+
+	if not gainPerTick or gainPerTick <= 0 then
+		if calcResultLabel then
+			calcResultLabel.Text = string.format("[%s]\nEnter a valid positive Gain per tick (e.g. 1M, 500K, 10T).", statName)
+		end
+		return
+	end
+
+	local remaining = math.max(0, targetStat - currentStat)
+	local ticksNeeded = (remaining > 0) and math.ceil(remaining / gainPerTick) or 0
+	local totalSeconds = ticksNeeded * TICK_SECONDS
+
+	local perSecond = gainPerTick / TICK_SECONDS
+	local perMinute = perSecond * 60
+	local perHour = perSecond * 3600
+
+	if calcResultLabel then
+		calcResultLabel.Text = string.format(
+			"[%s]  Time: %s\nPer tick (0.72s): +%s  |  Per second: %s  |  Per minute: %s\nPer hour: %s  |  Remaining: %s  |  Ticks needed: %s",
+			statName,
+			formatDurationShort(totalSeconds),
+			formatCompactStat(gainPerTick),
+			formatCompactStat(perSecond),
+			formatCompactStat(perMinute),
+			formatCompactStat(perHour),
+			formatCompactStat(remaining),
+			formatCompactStat(ticksNeeded)
+		)
+	end
+end
+
+-- ==========================================
+-- TAB 3: Settings
 -- ==========================================
 addSectionHeader(settingsPage, "Settings", 1)
 
@@ -644,8 +1020,8 @@ do
 	lbl.Parent = row
 
 	local keyBtn = Instance.new("TextButton")
-	keyBtn.Size = UDim2.fromOffset(106, 24)
-	keyBtn.Position = UDim2.new(1, -112, 0.5, -12)
+	keyBtn.Size = UDim2.fromOffset(116, 24)
+	keyBtn.Position = UDim2.new(1, -122, 0.5, -12)
 	keyBtn.BackgroundColor3 = BG_BTN_OFF
 	keyBtn.BorderSizePixel = 0
 	keyBtn.Text = "Key: " .. State.UiToggleKey.Name
