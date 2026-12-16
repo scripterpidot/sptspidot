@@ -47,6 +47,7 @@ local State = {
 	AutoDash = false,
 
 	-- AUTO > Combat
+	AutoPunch = false,
 	AutoOrb = false,
 	AutoBulletPunch = false,
 	AutoSoulAttack = false,
@@ -67,6 +68,7 @@ local AutoFeatureMeta = {
 	AutoJump = { label = "Jump", keyLabel = "F2", toggleKey = Enum.KeyCode.F2, actionKey = Enum.KeyCode.Space },
 	AutoForward = { label = "Forward", keyLabel = "F3", toggleKey = Enum.KeyCode.F3, actionKey = Enum.KeyCode.W },
 	AutoDash = { label = "Dash", keyLabel = "F4", toggleKey = Enum.KeyCode.F4, actionKey = Enum.KeyCode.Q },
+	AutoPunch = { label = "Punch", keyLabel = "No Key", toggleKey = nil, actionKey = Enum.KeyCode.C },
 	AutoOrb = { label = "Energy Sphere", keyLabel = "F5", toggleKey = Enum.KeyCode.F5, actionKey = Enum.KeyCode.R },
 	AutoBulletPunch = { label = "Bullet Punch", keyLabel = "F6", toggleKey = Enum.KeyCode.F6, actionKey = Enum.KeyCode.F },
 	AutoSoulAttack = { label = "Soul Attack", keyLabel = "F7", toggleKey = Enum.KeyCode.F7, actionKey = Enum.KeyCode.B },
@@ -216,6 +218,7 @@ local function stopAllAutomations()
 	State.AutoJump = false
 	State.AutoForward = false
 	State.AutoDash = false
+	State.AutoPunch = false
 	State.AutoOrb = false
 	State.AutoBulletPunch = false
 	State.AutoSoulAttack = false
@@ -327,7 +330,7 @@ local function createTabButton(name, index, total)
 	page.BorderSizePixel = 0
 	page.ScrollBarThickness = 5
 	page.ScrollBarImageColor3 = SCARLET
-	page.CanvasSize = UDim2.fromOffset(0, 460)
+	page.CanvasSize = UDim2.fromOffset(0, 500)
 	page.Visible = false
 	page.Parent = mainFrame
 
@@ -585,13 +588,14 @@ addAutoFeatureRow(autoPage, "AutoForward", 4)
 addAutoFeatureRow(autoPage, "AutoDash", 5)
 
 addSectionHeader(autoPage, "Combat", 6)
-addAutoFeatureRow(autoPage, "AutoOrb", 7)
-addAutoFeatureRow(autoPage, "AutoBulletPunch", 8)
-addAutoFeatureRow(autoPage, "AutoSoulAttack", 9)
+addAutoFeatureRow(autoPage, "AutoPunch", 7)
+addAutoFeatureRow(autoPage, "AutoOrb", 8)
+addAutoFeatureRow(autoPage, "AutoBulletPunch", 9)
+addAutoFeatureRow(autoPage, "AutoSoulAttack", 10)
 
-addSectionHeader(autoPage, "Toggles", 10)
-addAutoFeatureRow(autoPage, "WalkRun", 11)
-addAutoFeatureRow(autoPage, "AuraToggle", 12)
+addSectionHeader(autoPage, "Toggles", 11)
+addAutoFeatureRow(autoPage, "WalkRun", 12)
+addAutoFeatureRow(autoPage, "AuraToggle", 13)
 
 -- ==========================================
 -- TAB 2: Settings
@@ -773,6 +777,17 @@ task.spawn(function()
 		if State.AutoDash then
 			tapKey(AutoFeatureMeta.AutoDash.actionKey, 0.03)
 			task.wait(0.15)
+		else
+			task.wait(0.05)
+		end
+	end
+end)
+
+task.spawn(function()
+	while true do
+		if State.AutoPunch then
+			tapKey(AutoFeatureMeta.AutoPunch.actionKey, 0.03)
+			task.wait(0.08)
 		else
 			task.wait(0.05)
 		end
